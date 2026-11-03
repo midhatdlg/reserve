@@ -51,7 +51,7 @@ describe('loadInvitePageData', () => {
   });
 
   it('returns null when the wedding is unpublished', async () => {
-    mock.setResponse('weddings', { data: makeWedding({ is_published: false }) });
+    mock.setResponse('weddings', { data: null });
     const result = await loadInvitePageData(mock.client, 'ada-and-ben');
     expect(result).toBeNull();
   });

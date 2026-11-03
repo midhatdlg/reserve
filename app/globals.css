@@ -107,3 +107,13 @@ body {
     .dashboard-preview { display: none !important; }
   }
 }
+
+.rsvp-form :focus-visible {
+  outline: 2px solid var(--rsvp-ink);
+  outline-offset: 3px;
+}
+
+.rsvp-form ::placeholder {
+  color: var(--rsvp-ink);
+  font-style: italic;
+}
