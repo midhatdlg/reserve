@@ -4,6 +4,36 @@ Wedding invite + RSVP app. Auth is **Supabase + Google OAuth** (security-sensiti
 
 **Deploying to Vercel?** Follow **[DEPLOY.md](DEPLOY.md)** (Supabase restore/create → migrations → Google redirect → Vercel env → verify `/login`).
 
+## Quick start for markers: mock mode (no keys, no login)
+
+The DIGT 4103 seating study runs entirely on in-memory sample data. No Supabase project, Google account or Docker is needed.
+
+```bash
+npm ci
+NEXT_PUBLIC_DATA_MODE=mock npm run dev
+```
+
+Then open:
+
+| URL | What it shows |
+|-----|---------------|
+| http://localhost:3000/study/seating?v=planner&task=task1 | New seating planner, Task 1 data |
+| http://localhost:3000/study/seating?v=baseline&task=task1 | Original seating page (baseline), same data |
+| http://localhost:3000/study/seating?v=planner&task=task3 | Task 3: the 2nd save fails on purpose |
+
+Options: `task=task1|task2|task3`, `script=2:fail,3:lost` (outcome of the Nth save: `ok`, `fail`, `hang`, `lost`; `script=` for none), `latency=400` (ms per server call), `timeout=3000` (ms before a save counts as lost), `p=P01&study=1` (participant id and the event-log export bar).
+
+Every reload starts from the same data. Fixtures live in `lib/seating/fixtures.ts`; all names are fictional.
+
+Run the tests:
+
+```bash
+npm test                 # all unit tests
+npx vitest run lib/seating
+```
+
+Seating code map: `lib/seating/planner.ts` (rules and state, no React), `lib/seating/controller.ts` (save flow, timeouts, re-reads), `lib/seating/service.ts` (Supabase access), `lib/seating/mock-store.ts` (in-memory tables with scripted failures), `components/dashboard/SeatingPlanner.tsx` (view). The baseline is `components/dashboard/SeatingChart.tsx` at tag `baseline-v0`.
+
 ## Prerequisites
 
 - **Node.js 20+**
