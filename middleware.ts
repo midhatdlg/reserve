@@ -2,6 +2,11 @@ import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 
 export async function middleware(request: NextRequest) {
+  // Mock mode: the study page runs on in-memory data with no login or Supabase keys.
+  if (process.env.NEXT_PUBLIC_DATA_MODE === 'mock' && request.nextUrl.pathname.startsWith('/study')) {
+    return NextResponse.next();
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const supabase = createServerClient(

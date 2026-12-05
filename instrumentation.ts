@@ -4,6 +4,8 @@
  * a deploy-time crash rather than a silent 500 on the first request.
  */
 export function register() {
+  // Mock mode (DIGT 4103 study) needs none of these.
+  if (process.env.NEXT_PUBLIC_DATA_MODE === 'mock') return;
   if (process.env.NODE_ENV === 'production') {
     const required = [
       'RSVP_SESSION_SECRET',
