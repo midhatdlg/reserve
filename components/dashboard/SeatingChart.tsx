@@ -3,6 +3,7 @@
 import { useState, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { autoSeatByGroup } from '@/lib/seating/auto-seat';
+import type { SupabaseLike } from '@/lib/seating/service';
 
 interface Invite {
   id: string;
@@ -46,15 +47,21 @@ interface Props {
   weddingId: string;
   initialInvites: Invite[];
   initialRsvps?: RsvpPerson[];
+  /**
+   * Study harness only (not a behaviour change): lets /study/seating run this
+   * baseline on the mock store with the same starting table count as the planner.
+   */
+  client?: SupabaseLike;
+  initialTableCount?: number;
 }
 
-export function SeatingChart({ weddingId, initialInvites, initialRsvps = [] }: Props) {
+export function SeatingChart({ weddingId, initialInvites, initialRsvps = [], client, initialTableCount = 1 }: Props) {
   const [invites, setInvites] = useState<Invite[]>(initialInvites);
   const [rsvps, setRsvps] = useState<RsvpPerson[]>(initialRsvps);
   const [tableCount, setTableCount] = useState(() => {
     const maxFromInvites = Math.max(0, ...initialInvites.map((i) => i.table_number ?? 0));
     const maxFromRsvps = Math.max(0, ...initialRsvps.map((r) => r.table_number ?? 0));
-    return Math.max(maxFromInvites, maxFromRsvps, 1);
+    return Math.max(maxFromInvites, maxFromRsvps, initialTableCount, 1);
   });
   const [tableCapacity, setTableCapacity] = useState(8);
   const [tableNames, setTableNames] = useState<Record<number, string>>(() => {
@@ -72,7 +79,7 @@ export function SeatingChart({ weddingId, initialInvites, initialRsvps = [] }: P
   const [autoSeating, setAutoSeating] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const dragItemId = useRef<string | null>(null);
-  const supabase = createClient();
+  const supabase = client ?? createClient();
 
   // Build the unified seat list
   const rsvpsByInvite: Record<string, RsvpPerson[]> = {};
