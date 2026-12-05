@@ -45,10 +45,18 @@ const STATUS_TEXT: Record<Move['status'], string> = {
 
 const STATUS_COLOR: Record<Move['status'], string> = {
   saving: 'var(--text-secondary)',
-  saved: '#2E7D32',
-  failed: '#C62828',
-  unconfirmed: '#8A6100',
+  saved: 'var(--seat-ok)',
+  failed: 'var(--seat-bad)',
+  unconfirmed: 'var(--seat-warn)',
 };
+
+// Status colours, each at least 4.5:1 on --surface and --surface-alt in both themes.
+const palette = (
+  <style>{`
+    .seating-planner { --seat-ok: #2E7D32; --seat-bad: #C62828; --seat-warn: #8A6100; }
+    .dark .seating-planner { --seat-ok: #81C784; --seat-bad: #FF8A80; --seat-warn: #FFB74D; }
+  `}</style>
+);
 
 function sameSelection(a: Selection, b: Selection): boolean {
   if (!a || !b || a.type !== b.type) return false;
@@ -87,8 +95,9 @@ export function SeatingPlanner({ service, timeoutMs, onAction }: Props) {
   }
   if (state.phase === 'load-error') {
     return (
-      <div role="alert" style={{ fontFamily: font }}>
-        <p style={{ color: '#C62828', margin: '0 0 8px' }}>Couldn&apos;t load the guest list: {state.loadError}</p>
+      <div role="alert" className="seating-planner" style={{ fontFamily: font }}>
+        {palette}
+        <p style={{ color: 'var(--seat-bad)', margin: '0 0 8px' }}>Couldn&apos;t load the guest list: {state.loadError}</p>
         <button type="button" className={focusRing} style={buttonStyle('primary')} onClick={() => void controller.load()}>
           Try again
         </button>
@@ -99,9 +108,10 @@ export function SeatingPlanner({ service, timeoutMs, onAction }: Props) {
   const busy = state.phase !== 'ready';
 
   return (
-    <div style={{ fontFamily: font, color: 'var(--text)' }} onKeyDown={(e) => {
+    <div className="seating-planner" style={{ fontFamily: font, color: 'var(--text)' }} onKeyDown={(e) => {
       if (e.key === 'Escape' && state.selection) controller.dispatch({ type: 'CLEAR_SELECTION' });
     }}>
+      {palette}
       {/* Announcements for screen readers; the same text is shown visibly below. */}
       <div role="status" aria-live="polite" className="sr-only">{state.notice?.text ?? ''}</div>
 
@@ -164,7 +174,7 @@ export function SeatingPlanner({ service, timeoutMs, onAction }: Props) {
             <>
               <ul style={list}>
                 {options.map((o) => (
-                  <li key={o.table} style={{ ...row, opacity: o.available ? 1 : 0.75 }}>
+                  <li key={o.table} style={row}>
                     <span style={{ color: o.available ? 'var(--text)' : 'var(--text-secondary)' }}>
                       {tableName(o.table)} · {o.available ? `${o.seatsLeft} ${o.seatsLeft === 1 ? 'seat' : 'seats'} left` : o.reason}
                     </span>
@@ -221,10 +231,10 @@ export function SeatingPlanner({ service, timeoutMs, onAction }: Props) {
             const over = used > state.capacity;
             const full = used === state.capacity;
             return (
-              <section key={t} aria-labelledby={`table-${t}`} style={{ ...card, borderColor: over ? '#C62828' : 'var(--border)' }}>
+              <section key={t} aria-labelledby={`table-${t}`} style={{ ...card, borderColor: over ? 'var(--seat-bad)' : 'var(--border)' }}>
                 <h3 id={`table-${t}`} style={{ ...h2, fontSize: 14, display: 'flex', justifyContent: 'space-between' }}>
                   <span>{tableName(t)}</span>
-                  <span style={{ fontWeight: 500, color: over ? '#C62828' : 'var(--text-secondary)' }}>
+                  <span style={{ fontWeight: 500, color: over ? 'var(--seat-bad)' : 'var(--text-secondary)' }}>
                     {used} of {state.capacity}{over ? ` · ${used - state.capacity} over` : full ? ' · Full' : ''}
                   </span>
                 </h3>
@@ -304,7 +314,7 @@ function MoveRow({ move, onRetry, onUndo, onDismiss, onRecheck }: {
             <button type="button" className={focusRing} style={buttonStyle('small')} onClick={onRetry}
               aria-label={`Retry moving ${move.label} to ${dest}`}>Retry</button>
             <button type="button" className={focusRing} style={buttonStyle('small')} onClick={onDismiss}
-              aria-label={`Leave ${move.label} where they were`}>Undo</button>
+              aria-label={`Undo moving ${move.label} to ${dest}`}>Undo</button>
           </>
         )}
         {move.status === 'saved' && (
@@ -331,7 +341,7 @@ function ReviewPanel({ state, headingRef, onBack, onFinalize }: {
   const issues = reviewIssues(state);
   if (state.phase === 'finalized') {
     return (
-      <section aria-labelledby="review-heading" style={{ ...card, marginTop: 16, borderColor: '#2E7D32' }}>
+      <section aria-labelledby="review-heading" style={{ ...card, marginTop: 16, borderColor: 'var(--seat-ok)' }}>
         <h2 id="review-heading" ref={headingRef} tabIndex={-1} style={h2}>Seating finalized</h2>
         <p style={muted}>Every guest is seated and every move is saved.</p>
       </section>
@@ -405,7 +415,7 @@ function buttonStyle(kind: 'primary' | 'small' | 'default' = 'default'): React.C
 }
 
 function noticeColor(tone: 'info' | 'error' | 'success'): string {
-  return tone === 'error' ? '#C62828' : tone === 'success' ? '#2E7D32' : 'var(--text-secondary)';
+  return tone === 'error' ? 'var(--seat-bad)' : tone === 'success' ? 'var(--seat-ok)' : 'var(--text-secondary)';
 }
 
 function noticeLabel(tone: 'info' | 'error' | 'success'): string {
