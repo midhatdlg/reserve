@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Invite, Rsvp } from '@/types';
 import type { TemplateTheme } from '@/lib/template-theme';
 
@@ -19,6 +19,21 @@ interface Props {
   theme?: Partial<TemplateTheme>;
 }
 
+type Step = 1 | 2 | 3;
+
+const STEP_TITLES: Record<Step, string> = {
+  1: 'Who is coming?',
+  2: 'Attendance and meals',
+  3: 'Check your reply',
+};
+
+const emptySlot = (name = ''): GuestSlot => ({
+  person_name: name,
+  attending: null,
+  meal_preference: '',
+  dietary_notes: '',
+});
+
 function makeSlots(invite: Invite, existing: Rsvp[]): GuestSlot[] {
   if (existing.length > 0) {
     return existing.map((ex) => ({
@@ -28,67 +43,85 @@ function makeSlots(invite: Invite, existing: Rsvp[]): GuestSlot[] {
       dietary_notes: ex.dietary_notes ?? '',
     }));
   }
-  const count = Math.max(1, invite.max_guests);
-  return Array.from({ length: count }, (_, i) => ({
-    person_name: i === 0 ? invite.guest_name : '',
-    attending: null,
-    meal_preference: '',
-    dietary_notes: '',
-  }));
+  return [emptySlot(invite.guest_name)];
 }
 
-/* ── Fallback tokens (matches handoff editorial style) ─────────────── */
 const FALLBACK = {
   pageBg: '#FFFFFF',
   displayFont: '"Cormorant Garamond", Georgia, serif',
   bodyFont: '"Montserrat", system-ui, sans-serif',
   ink: '#1A1A1A',
-  ink2: '#4B4B4B',
-  ink3: '#8A8478',
-  ruleSoft: 'rgba(26,26,26,0.10)',
-  primary: '#1A1A1A',
   primaryMuted: 'rgba(26,26,26,0.18)',
   primaryContrast: '#FFFFFF',
-  accent: '#8A8478',
-  cardBg: '#FFFFFF',
-  border: 'rgba(26,26,26,0.10)',
-  surfaceTint: 'rgba(26,26,26,0.03)',
-  danger: '#C4564A',
 };
-
-/* ── Component ─────────────────────────────────────────────────────── */
 
 export function RsvpForm({ invite, existingRsvps, slug, mealOptions = [], theme: themeProp }: Props) {
   const t = { ...FALLBACK, ...themeProp };
+  const hasMeals = mealOptions.length > 0;
 
   const [slots, setSlots] = useState<GuestSlot[]>(() => makeSlots(invite, existingRsvps));
-  const [step, setStep] = useState<'names' | 'rsvp'>(() => (existingRsvps.length > 0 ? 'rsvp' : 'names'));
+  const [step, setStep] = useState<Step>(existingRsvps.length > 0 ? 3 : 1);
+  const [sameMeal, setSameMeal] = useState(false);
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const alreadyResponded = existingRsvps.length > 0;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const focusName = useRef<number | null>(null);
+  const pending = useRef(false);
+
+  useEffect(() => {
+    if (!pending.current) return;
+    pending.current = false;
+    const target = focusName.current;
+    focusName.current = null;
+    if (target !== null) document.getElementById(`rsvp-name-${target}`)?.focus();
+    else headingRef.current?.focus();
+  }, [step, slots.length]);
+
+  function goTo(next: Step, nameIndex: number | null = null) {
+    pending.current = true;
+    focusName.current = nameIndex;
+    setStep(next);
+  }
 
   function updateSlot(i: number, patch: Partial<GuestSlot>) {
     setSlots((prev) => prev.map((s, idx) => (idx === i ? { ...s, ...patch } : s)));
   }
 
-  function addSlot() {
-    setSlots((prev) => [...prev, { person_name: '', attending: null, meal_preference: '', dietary_notes: '' }]);
+  function setMeal(i: number, meal: string) {
+    setSlots((prev) =>
+      prev.map((s, idx) =>
+        idx === i || (sameMeal && s.attending !== false) ? { ...s, meal_preference: meal } : s
+      )
+    );
   }
 
-  function removeSlot(i: number) {
-    setSlots((prev) => prev.filter((_, idx) => idx !== i));
+  function toggleSameMeal(on: boolean) {
+    setSameMeal(on);
+    if (!on) return;
+    const meal = slots.find((s) => s.attending !== false && s.meal_preference)?.meal_preference;
+    if (meal) {
+      setSlots((prev) => prev.map((s) => (s.attending !== false ? { ...s, meal_preference: meal } : s)));
+    }
   }
 
-  const canAddMore = slots.length < invite.max_guests;
-  const allNamed = slots.every((s) => s.person_name.trim());
-  const canSubmit = slots.every((s) => s.person_name.trim() && s.attending !== null);
+  const nameOf = (s: GuestSlot, i: number) => s.person_name.trim() || `Guest ${i + 1}`;
+
+  const blankIndex = slots.findIndex((s) => !s.person_name.trim());
+  const namesError = blankIndex >= 0 ? `Add a name for guest ${blankIndex + 1}, or remove that guest.` : '';
+
+  const detailsProblem = slots
+    .map((s, i) => {
+      if (s.attending === null) return `Choose whether ${nameOf(s, i)} is coming.`;
+      if (s.attending && hasMeals && !s.meal_preference) return `${nameOf(s, i)} still needs a meal.`;
+      return '';
+    })
+    .find(Boolean) ?? '';
 
   async function submit() {
-    if (!canSubmit) return;
+    if (namesError || detailsProblem) return;
     setStatus('loading');
     setErrorMsg('');
-
     try {
       const res = await fetch('/api/rsvp', {
         method: 'POST',
@@ -102,10 +135,8 @@ export function RsvpForm({ invite, existingRsvps, slug, mealOptions = [], theme:
           })),
         }),
       });
-
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? 'Submission failed');
-
       setStatus('success');
       window.location.href = `/invite/${slug}`;
     } catch (err) {
@@ -114,450 +145,239 @@ export function RsvpForm({ invite, existingRsvps, slug, mealOptions = [], theme:
     }
   }
 
-  /* ── Shared inline styles ── */
+  const text: React.CSSProperties = { fontFamily: t.bodyFont, color: t.ink, margin: 0 };
 
-  const eyebrow: React.CSSProperties = {
-    fontFamily: t.bodyFont,
-    fontSize: 10,
-    letterSpacing: '0.36em',
-    fontWeight: 500,
-    textTransform: 'uppercase',
-    color: t.ink3,
-    margin: 0,
-  };
-
-  const hairline: React.CSSProperties = {
-    width: '100%',
-    height: 1,
-    background: t.ruleSoft,
-    border: 'none',
-    margin: 0,
-  };
-
-  const pillCta = (enabled: boolean): React.CSSProperties => ({
-    display: 'inline-block',
-    width: '100%',
-    background: enabled ? t.ink : t.primaryMuted,
-    color: enabled ? t.primaryContrast : t.ink3,
-    fontFamily: t.bodyFont,
-    fontSize: 11,
-    letterSpacing: '0.22em',
-    textTransform: 'uppercase',
-    fontWeight: 500,
-    padding: '16px 28px',
+  const pill = (selected: boolean): React.CSSProperties => ({
+    minHeight: 44,
+    padding: '10px 18px',
     borderRadius: 32,
-    border: 'none',
-    cursor: enabled ? 'pointer' : 'not-allowed',
-    transition: 'opacity 0.15s',
-    textAlign: 'center',
+    border: `1px solid ${t.ink}`,
+    background: selected ? t.ink : 'transparent',
+    color: selected ? t.pageBg : t.ink,
+    fontFamily: t.bodyFont,
+    fontSize: 15,
+    cursor: 'pointer',
   });
 
-  // ── Success (brief flash while page redirects) ──────────────
+  const cta = (enabled: boolean): React.CSSProperties => ({
+    flex: 1,
+    minHeight: 48,
+    padding: '14px 24px',
+    borderRadius: 32,
+    border: 'none',
+    background: enabled ? t.ink : t.primaryMuted,
+    color: enabled ? t.primaryContrast : t.ink,
+    fontFamily: t.bodyFont,
+    fontSize: 14,
+    fontWeight: 600,
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+    cursor: enabled ? 'pointer' : 'not-allowed',
+  });
+
+  const backButton: React.CSSProperties = { ...cta(true), background: 'transparent', color: t.ink, border: `1px solid ${t.ink}` };
+
+  const fieldStyle: React.CSSProperties = {
+    width: '100%',
+    border: 'none',
+    borderBottom: `1px solid ${t.ink}`,
+    background: 'transparent',
+    fontFamily: t.bodyFont,
+    fontSize: 17,
+    color: t.ink,
+    padding: '10px 0',
+    boxSizing: 'border-box',
+  };
+
   if (status === 'success') {
     return (
       <div role="status" aria-live="polite" style={{ textAlign: 'center', padding: '36px 0' }}>
-        <p style={{ fontFamily: t.displayFont, fontSize: 22, fontWeight: 500, color: t.ink, margin: 0 }}>
-          Response saved
-        </p>
+        <p style={{ ...text, fontFamily: t.displayFont, fontSize: 22, fontWeight: 500 }}>Response saved</p>
       </div>
     );
   }
 
-  // ── Step 1: Names ───────────────────────────────────────────────────
-  if (step === 'names') {
-    return (
-      <form
-        aria-labelledby="rsvp-names-heading"
-        onSubmit={(e) => { e.preventDefault(); if (allNamed) setStep('rsvp'); }}
-        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}
-      >
-        {/* Eyebrow + headline */}
-        <div style={{ textAlign: 'center', marginBottom: 32 }}>
-          <p id="rsvp-names-heading" style={{ ...eyebrow, marginBottom: 14 }}>
-            RSVP
-          </p>
-          <h2 style={{
-            fontFamily: t.displayFont,
-            fontWeight: 400,
-            fontSize: 'clamp(26px, 5vw, 36px)',
-            lineHeight: 1.2,
-            color: t.ink,
-            margin: '0 0 8px',
-          }}>
-            {alreadyResponded ? 'Update your response' : <>The favour of a reply</>}
-          </h2>
-          {!alreadyResponded && (
-            <p style={{
-              fontFamily: t.displayFont,
-              fontStyle: 'italic',
-              fontSize: 17,
-              lineHeight: 1.45,
-              color: t.ink2,
-              margin: 0,
-            }}>
-              is requested
-            </p>
-          )}
+  // Step 3 can open directly for a returning guest whose saved reply is
+  // incomplete (e.g. attending with no meal), so it explains both problems.
+  const problem = step === 1 ? namesError : step === 2 ? detailsProblem : namesError || detailsProblem;
+  const blocked = Boolean(problem) || (step === 3 && status === 'loading');
+
+  function next() {
+    if (blocked) return;
+    if (step === 1) goTo(2);
+    else if (step === 2) goTo(3);
+    else void submit();
+  }
+
+  return (
+    <form
+      className="rsvp-form"
+      aria-labelledby="rsvp-step-heading"
+      onSubmit={(e) => { e.preventDefault(); next(); }}
+      style={{ ['--rsvp-ink' as string]: t.ink, display: 'flex', flexDirection: 'column', gap: 24, width: '100%' } as React.CSSProperties}
+    >
+      <div>
+        <div aria-hidden="true" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          {[1, 2, 3].map((n) => (
+            <span
+              key={n}
+              style={{ width: 10, height: 10, borderRadius: '50%', border: `1px solid ${t.ink}`, background: n <= step ? t.ink : 'transparent' }}
+            />
+          ))}
         </div>
+        <h2 id="rsvp-step-heading" ref={headingRef} tabIndex={-1} style={{ margin: 0 }}>
+          <span style={{ ...text, display: 'block', fontSize: 14, marginBottom: 6 }}>Step {step} of 3</span>
+          <span style={{ ...text, display: 'block', fontFamily: t.displayFont, fontSize: 'clamp(26px, 5vw, 34px)', fontWeight: 500 }}>
+            {STEP_TITLES[step]}
+          </span>
+        </h2>
+      </div>
 
-        {/* Rule */}
-        <div style={{ width: 60, height: 1, background: t.ink, opacity: 0.4, marginBottom: 32 }} />
-
-        {/* Name inputs */}
-        <div style={{ width: '100%', marginBottom: 24 }}>
-          {slots.map((slot, i) => {
-            const inputId = `rsvp-name-${i}`;
-            return (
-              <div
-                key={i}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  padding: '16px 0',
-                  borderBottom: `1px solid ${t.ruleSoft}`,
-                }}
-              >
-                <label htmlFor={inputId} style={srOnly}>
+      {step === 1 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {slots.map((slot, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+              <div style={{ flex: 1 }}>
+                <label htmlFor={`rsvp-name-${i}`} style={{ ...text, fontSize: 14 }}>
                   {i === 0 ? 'Your full name' : `Guest ${i + 1} full name`}
                 </label>
                 <input
-                  id={inputId}
+                  id={`rsvp-name-${i}`}
                   type="text"
                   autoComplete={i === 0 ? 'name' : 'off'}
-                  autoFocus={i === 0}
-                  placeholder={i === 0 ? invite.guest_name : `Guest ${i + 1} full name`}
                   value={slot.person_name}
                   onChange={(e) => updateSlot(i, { person_name: e.target.value })}
-                  style={{
-                    flex: 1,
-                    border: 'none',
-                    background: 'transparent',
-                    fontFamily: t.displayFont,
-                    fontSize: 22,
-                    fontWeight: 500,
-                    color: t.ink,
-                    outline: 'none',
-                    padding: 0,
-                    boxSizing: 'border-box',
-                  }}
+                  style={fieldStyle}
                 />
-                {invite.max_guests > 1 && (
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      fontFamily: t.bodyFont,
-                      fontSize: 10,
-                      letterSpacing: '0.22em',
-                      fontWeight: 500,
-                      color: t.ink3,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {String(i + 1).padStart(2, '0')}
-                  </span>
-                )}
-                {i > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => removeSlot(i)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      cursor: 'pointer',
-                      color: t.ink3,
-                      fontSize: 18,
-                      padding: 0,
-                      lineHeight: 1,
-                    }}
-                    aria-label={`Remove ${slot.person_name || `guest ${i + 1}`}`}
-                  >
-                    ×
-                  </button>
-                )}
               </div>
-            );
-          })}
-        </div>
-
-        {/* Add guest link */}
-        {canAddMore && (
-          <button
-            type="button"
-            onClick={addSlot}
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              fontFamily: t.displayFont,
-              fontStyle: 'italic',
-              fontSize: 13,
-              color: t.ink2,
-              textDecoration: 'underline',
-              textUnderlineOffset: 4,
-              marginBottom: 28,
-              padding: 0,
-            }}
-          >
-            + Add another guest ({slots.length}/{invite.max_guests})
-          </button>
-        )}
-
-        {/* Continue CTA */}
-        <button type="submit" disabled={!allNamed} style={pillCta(allNamed)}>
-          CONTINUE
-        </button>
-      </form>
-    );
-  }
-
-  // ── Step 2: RSVP details ────────────────────────────────────────────
-  return (
-    <form
-      aria-labelledby="rsvp-step-heading"
-      onSubmit={(e) => { e.preventDefault(); void submit(); }}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}
-    >
-      {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: 28 }}>
-        <button
-          type="button"
-          onClick={() => setStep('names')}
-          style={{
-            background: 'none',
-            border: 'none',
-            cursor: 'pointer',
-            fontFamily: t.displayFont,
-            fontStyle: 'italic',
-            fontSize: 13,
-            color: t.ink3,
-            textDecoration: 'underline',
-            textUnderlineOffset: 4,
-            marginBottom: 20,
-            padding: 0,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
-        >
-          ← Edit names
-        </button>
-        <p
-          id="rsvp-step-heading"
-          style={{
-            fontFamily: t.displayFont,
-            fontStyle: 'italic',
-            fontSize: 17,
-            lineHeight: 1.45,
-            color: t.ink2,
-            margin: 0,
-          }}
-        >
-          Will you be joining us?
-        </p>
-      </div>
-
-      {/* Guest slots */}
-      <div style={{ width: '100%', marginBottom: 28 }}>
-        {slots.map((slot, i) => {
-          const attGroupId = `rsvp-att-${i}`;
-          const dietId = `rsvp-diet-${i}`;
-          return (
-            <div
-              key={i}
-              style={{
-                padding: '28px 0',
-                borderTop: i > 0 ? `1px solid ${t.ruleSoft}` : undefined,
-              }}
-            >
-              <fieldset style={{ border: 'none', padding: 0, margin: 0 }}>
-                <legend style={srOnly}>RSVP for {slot.person_name || `guest ${i + 1}`}</legend>
-
-                {/* Guest name */}
-                <p style={{
-                  fontFamily: t.displayFont,
-                  fontSize: 22,
-                  fontWeight: 500,
-                  lineHeight: 1.3,
-                  color: t.ink,
-                  margin: '0 0 18px',
-                  textAlign: 'center',
-                }}>
-                  {slot.person_name}
-                </p>
-
-                {/* Accept / Decline */}
-                <div
-                  role="group"
-                  aria-labelledby={attGroupId}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                    marginBottom: slot.attending ? 20 : 0,
-                  }}
+              {i > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSlots((prev) => prev.filter((_, idx) => idx !== i))}
+                  aria-label={`Remove ${nameOf(slot, i)}`}
+                  style={{ ...pill(false), minWidth: 44, padding: 0, fontSize: 20 }}
                 >
-                  <span id={attGroupId} style={srOnly}>Attendance for {slot.person_name}</span>
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          {slots.length < invite.max_guests && (
+            <button
+              type="button"
+              onClick={() => { focusName.current = slots.length; pending.current = true; setSlots((prev) => [...prev, emptySlot()]); }}
+              style={{ ...pill(false), borderStyle: 'dashed' }}
+            >
+              + Add another guest
+            </button>
+          )}
+        </div>
+      )}
+
+      {step === 2 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {slots.map((slot, i) => {
+            const name = nameOf(slot, i);
+            return (
+              <fieldset key={i} style={{ border: `1px solid ${t.ink}`, borderRadius: 12, padding: 16, margin: 0 }}>
+                <legend style={{ ...text, fontFamily: t.displayFont, fontSize: 22, fontWeight: 500, padding: '0 6px' }}>{name}</legend>
+                <div role="radiogroup" aria-label={`Attendance for ${name}`} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
                   {[
                     { value: true, label: 'Joyfully accepts' },
                     { value: false, label: 'Regretfully declines' },
-                  ].map(({ value, label }) => {
-                    const isSelected = slot.attending === value;
-                    const isAccept = value === true;
-                    return (
-                      <button
-                        key={String(value)}
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        onClick={() => updateSlot(i, { attending: value })}
-                        style={{
-                          width: '100%',
-                          padding: '10px 16px',
-                          borderRadius: 32,
-                          border: `1px solid ${
-                            isSelected
-                              ? isAccept ? t.ink : t.danger
-                              : t.ruleSoft
-                          }`,
-                          background: isSelected && isAccept ? t.ink : 'transparent',
-                          fontFamily: t.displayFont,
-                          fontSize: 14,
-                          fontStyle: 'italic',
-                          fontWeight: 400,
-                          color: isSelected
-                            ? isAccept ? t.pageBg : t.danger
-                            : t.ink3,
-                          cursor: 'pointer',
-                          transition: 'all 0.15s',
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                  ].map(({ value, label }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      role="radio"
+                      aria-checked={slot.attending === value}
+                      onClick={() => updateSlot(i, { attending: value })}
+                      style={pill(slot.attending === value)}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-
-                {/* Meal options */}
-                {slot.attending && mealOptions.length > 0 && (
-                  <div
-                    role="group"
-                    aria-label={`Meal preference for ${slot.person_name}`}
-                    style={{
-                      display: 'flex',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                      justifyContent: 'center',
-                      marginBottom: 14,
-                    }}
-                  >
-                    {mealOptions.map((opt) => {
-                      const value = opt.toLowerCase();
-                      const isSelected = slot.meal_preference.toLowerCase() === value;
-                      return (
-                        <button
-                          key={value}
-                          type="button"
-                          role="radio"
-                          aria-checked={isSelected}
-                          onClick={() => updateSlot(i, { meal_preference: isSelected ? '' : value })}
-                          style={{
-                            padding: '8px 16px',
-                            borderRadius: 32,
-                            border: `1px solid ${isSelected ? t.ink : t.ruleSoft}`,
-                            background: 'transparent',
-                            fontFamily: t.displayFont,
-                            fontSize: 13,
-                            fontWeight: 500,
-                            color: isSelected ? t.ink : t.ink3,
-                            cursor: 'pointer',
-                            transition: 'all 0.15s',
-                          }}
-                        >
-                          {opt}
-                        </button>
-                      );
-                    })}
+                {slot.attending !== false && hasMeals && (
+                  <div role="radiogroup" aria-label={`Meal for ${name}`} style={{ marginBottom: 14 }}>
+                    <p style={{ ...text, fontSize: 14, marginBottom: 8 }}>Meal</p>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {mealOptions.map((opt) => {
+                        const value = opt.toLowerCase();
+                        const selected = slot.meal_preference.toLowerCase() === value;
+                        return (
+                          <button key={value} type="button" role="radio" aria-checked={selected} onClick={() => setMeal(i, value)} style={pill(selected)}>
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
-
-                {/* Dietary notes */}
-                {slot.attending && (
-                  <>
-                    <label htmlFor={dietId} style={srOnly}>
-                      Allergies or dietary needs for {slot.person_name}
+                {slot.attending !== false && (
+                  <div>
+                    <label htmlFor={`rsvp-diet-${i}`} style={{ ...text, fontSize: 14 }}>
+                      Allergies or dietary needs for {name}
                     </label>
                     <input
-                      id={dietId}
+                      id={`rsvp-diet-${i}`}
                       type="text"
-                      placeholder="Allergies or dietary needs..."
+                      placeholder="e.g. no nuts, gluten free"
                       value={slot.dietary_notes}
                       onChange={(e) => updateSlot(i, { dietary_notes: e.target.value })}
-                      style={{
-                        width: '100%',
-                        border: 'none',
-                        borderBottom: `1px solid ${t.ruleSoft}`,
-                        background: 'transparent',
-                        fontFamily: t.displayFont,
-                        fontStyle: 'italic',
-                        fontSize: 14,
-                        color: t.ink,
-                        outline: 'none',
-                        padding: '10px 0',
-                        boxSizing: 'border-box',
-                        textAlign: 'center',
-                      }}
+                      style={fieldStyle}
                     />
-                  </>
+                  </div>
                 )}
               </fieldset>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Hairline before CTA */}
-      <div style={hairline} />
-
-      {/* Error */}
-      {status === 'error' && (
-        <p
-          role="alert"
-          style={{
-            fontFamily: t.displayFont,
-            fontStyle: 'italic',
-            fontSize: 14,
-            color: t.danger,
-            textAlign: 'center',
-            margin: '16px 0 0',
-          }}
-        >
-          {errorMsg}
-        </p>
+            );
+          })}
+          {slots.length > 1 && hasMeals && (
+            <label style={{ ...text, fontSize: 15, display: 'flex', alignItems: 'center', gap: 10, minHeight: 44 }}>
+              <input type="checkbox" checked={sameMeal} onChange={(e) => toggleSameMeal(e.target.checked)} style={{ width: 20, height: 20 }} />
+              Use the same meal for everyone
+            </label>
+          )}
+        </div>
       )}
 
-      {/* Submit CTA */}
-      <div style={{ width: '100%', paddingTop: 28 }}>
-        <button
-          type="submit"
-          disabled={!canSubmit || status === 'loading'}
-          style={pillCta(canSubmit && status !== 'loading')}
-        >
-          {status === 'loading' ? 'SENDING...' : 'SEND RESPONSE'}
+      {step === 3 && (
+        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {slots.map((slot, i) => (
+            <li key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: `1px solid ${t.ink}`, paddingBottom: 12 }}>
+              <div style={{ flex: 1 }}>
+                <p style={{ ...text, fontFamily: t.displayFont, fontSize: 20, fontWeight: 500 }}>{nameOf(slot, i)}</p>
+                <p style={{ ...text, fontSize: 15 }}>
+                  {slot.attending === null
+                    ? 'No answer yet'
+                    : slot.attending
+                      ? ['Attending', slot.meal_preference && mealOptions.find((m) => m.toLowerCase() === slot.meal_preference.toLowerCase()), slot.dietary_notes && `Notes: ${slot.dietary_notes}`].filter(Boolean).join(' · ')
+                      : 'Not attending'}
+                </p>
+              </div>
+              <button type="button" onClick={() => goTo(1, i)} aria-label={`Edit ${nameOf(slot, i)}`} style={{ ...pill(false), minWidth: 44 }}>
+                Edit
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {problem && (
+        <p id="rsvp-problem" style={{ ...text, fontSize: 15 }}>{problem}</p>
+      )}
+      {status === 'error' && (
+        <p role="alert" style={{ ...text, fontSize: 15, fontWeight: 600 }}>{errorMsg}</p>
+      )}
+
+      <div style={{ display: 'flex', gap: 12 }}>
+        {step > 1 && (
+          <button type="button" onClick={() => goTo((step - 1) as Step)} style={backButton}>Back</button>
+        )}
+        <button type="submit" disabled={blocked} aria-describedby={problem ? 'rsvp-problem' : undefined} style={cta(!blocked)}>
+          {step < 3 ? 'Continue' : status === 'loading' ? 'Sending...' : 'Send response'}
         </button>
       </div>
     </form>
   );
 }
-
-const srOnly: React.CSSProperties = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  padding: 0,
-  margin: -1,
-  overflow: 'hidden',
-  clip: 'rect(0, 0, 0, 0)',
-  whiteSpace: 'nowrap',
-  border: 0,
-};

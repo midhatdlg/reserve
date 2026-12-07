@@ -50,9 +50,33 @@ describe('loadInvitePageData', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null when the wedding is unpublished', async () => {
-    mock.setResponse('weddings', { data: makeWedding({ is_published: false }) });
+  // RLS hides unpublished weddings from the anon client, so it sees `null`.
+  it('returns null when the wedding is unpublished and there is no privileged client', async () => {
+    mock.setResponse('weddings', { data: null });
     const result = await loadInvitePageData(mock.client, 'ada-and-ben');
+    expect(result).toBeNull();
+  });
+
+  it('falls back to the privileged client for an unpublished wedding', async () => {
+    mock.setResponse('weddings', { data: null });
+    const privileged = createSupabaseMock();
+    privileged.setResponses({
+      weddings: { data: makeWedding({ is_published: false }) },
+      invites: { data: { id: 'inv-1' } },
+    });
+
+    const result = await loadInvitePageData(mock.client, 'ada-and-ben', 'inv-1', privileged.client);
+    expect(result).not.toBeNull();
+    expect(result!.wedding.is_published).toBe(false);
+    expect(result!.invite).toEqual({ id: 'inv-1' });
+  });
+
+  it('returns null when neither client can see the wedding', async () => {
+    mock.setResponse('weddings', { data: null });
+    const privileged = createSupabaseMock();
+    privileged.setResponse('weddings', { data: null });
+
+    const result = await loadInvitePageData(mock.client, 'missing', 'inv-1', privileged.client);
     expect(result).toBeNull();
   });
 

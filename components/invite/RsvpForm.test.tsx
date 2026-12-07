@@ -13,6 +13,7 @@ function makeInvite(overrides: Partial<Invite> = {}): Invite {
     max_guests: 3,
     table_number: 7,
     table_name: 'Oak',
+    group_name: null,
     email: null,
     phone: null,
     status: 'pending',
@@ -26,188 +27,206 @@ function fetchMock(impl: (url: string, init: RequestInit) => Promise<Response>) 
   vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => impl(url, init)));
 }
 
-describe('<RsvpForm /> — names step', () => {
+const ok = () =>
+  new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+function setup(max = 2, meals = ['Beef', 'Chicken', 'Vegetarian'], existing: Rsvp[] = []) {
+  const user = userEvent.setup();
+  render(<RsvpForm invite={makeInvite({ max_guests: max })} existingRsvps={existing} slug="ada-and-ben" mealOptions={meals} />);
+  return user;
+}
+
+const heading = () => screen.getByRole('heading', { level: 2 });
+const cont = () => screen.getByRole('button', { name: /continue/i });
+
+async function toDetails(user: ReturnType<typeof userEvent.setup>, guest?: string) {
+  if (guest) {
+    await user.click(screen.getByRole('button', { name: /add another guest/i }));
+    await user.type(screen.getByLabelText(/guest 2 full name/i), guest);
+  }
+  await user.click(cont());
+}
+
+describe('<RsvpForm /> step 1, who is coming', () => {
   beforeEach(() => vi.unstubAllGlobals());
 
-  it('defaults to max_guests slots, prefilling the invite name on the first row', () => {
-    render(<RsvpForm invite={makeInvite({ max_guests: 3 })} existingRsvps={[]} slug="w" />);
+  it('starts with one prefilled slot and shows step 1 of 3', () => {
+    setup(3);
+    expect(heading()).toHaveTextContent('Step 1 of 3');
+    expect(heading()).toHaveTextContent('Who is coming?');
     const inputs = screen.getAllByRole('textbox');
-    expect(inputs).toHaveLength(3);
-    expect((inputs[0] as HTMLInputElement).value).toBe('Ada Lovelace');
-    expect((inputs[1] as HTMLInputElement).value).toBe('');
-    expect((inputs[2] as HTMLInputElement).value).toBe('');
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toHaveValue('Ada Lovelace');
+    expect(cont()).toBeEnabled();
   });
 
-  it('each input has an accessible label', () => {
-    render(<RsvpForm invite={makeInvite({ max_guests: 2 })} existingRsvps={[]} slug="w" />);
-    expect(screen.getByLabelText(/your full name/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/guest 2 full name/i)).toBeInTheDocument();
-  });
-
-  it("Continue is disabled until every slot has a name", async () => {
-    render(<RsvpForm invite={makeInvite({ max_guests: 2 })} existingRsvps={[]} slug="w" />);
-    const cont = screen.getByRole('button', { name: /continue/i });
-    expect(cont).toBeDisabled();
-    await userEvent.type(screen.getByLabelText(/guest 2 full name/i), 'Plus One');
-    expect(cont).not.toBeDisabled();
-  });
-
-  it('remove button drops that slot but keeps the first', async () => {
-    render(<RsvpForm invite={makeInvite({ max_guests: 3 })} existingRsvps={[]} slug="w" />);
-    const removes = screen.getAllByRole('button', { name: /remove/i });
-    expect(removes).toHaveLength(2);
-    await userEvent.click(removes[0]);
-    expect(screen.getAllByRole('textbox')).toHaveLength(2);
-  });
-
-  it('add-guest button is hidden once slots == max_guests and returns when one is removed', async () => {
-    render(<RsvpForm invite={makeInvite({ max_guests: 2 })} existingRsvps={[]} slug="w" />);
+  it('adds guests up to max_guests and focuses the new name field', async () => {
+    const user = setup(2);
+    await user.click(screen.getByRole('button', { name: /add another guest/i }));
+    expect(screen.getByLabelText(/guest 2 full name/i)).toHaveFocus();
     expect(screen.queryByRole('button', { name: /add another guest/i })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: /remove/i }));
-    expect(screen.getByRole('button', { name: /add another guest/i })).toBeInTheDocument();
+  });
+
+  it('explains why Continue is disabled when a name is blank', async () => {
+    const user = setup(2);
+    await user.click(screen.getByRole('button', { name: /add another guest/i }));
+    expect(cont()).toBeDisabled();
+    expect(screen.getByText(/add a name for guest 2, or remove that guest/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /remove guest 2/i }));
+    expect(cont()).toBeEnabled();
   });
 });
 
-describe('<RsvpForm /> — rsvp step + submit', () => {
+describe('<RsvpForm /> step 2, attendance and meals', () => {
   beforeEach(() => vi.unstubAllGlobals());
 
-  async function advanceToRsvpStep(max = 1) {
-    const user = userEvent.setup();
-    render(<RsvpForm invite={makeInvite({ max_guests: max })} existingRsvps={[]} slug="ada-and-ben" mealOptions={['Fish', 'Chicken']} />);
-    await user.click(screen.getByRole('button', { name: /continue/i }));
-    return user;
-  }
-
-  it('toggles reveal meal pills and dietary input only when attending', async () => {
-    const user = await advanceToRsvpStep(1);
-    expect(screen.queryByRole('radio', { name: /fish/i })).toBeNull();
-
-    await user.click(screen.getByRole('radio', { name: /joyfully accepts/i }));
-    expect(screen.getByRole('radio', { name: /fish/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/allergies or dietary needs/i)).toBeInTheDocument();
-
-    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
-    expect(screen.queryByRole('radio', { name: /fish/i })).toBeNull();
+  it('moves focus to the step heading and shows attendance and meal on one card', async () => {
+    const user = setup(1);
+    await toDetails(user);
+    expect(heading()).toHaveTextContent('Step 2 of 3');
+    expect(heading()).toHaveFocus();
+    expect(screen.getByRole('radiogroup', { name: /attendance for ada lovelace/i })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: /meal for ada lovelace/i })).toBeInTheDocument();
   });
 
-  it('submits the expected payload shape and displays success + calendar link', async () => {
+  it('requires a meal for anyone attending and says who still needs one', async () => {
+    const user = setup(1);
+    await toDetails(user);
+    expect(screen.getByText(/choose whether ada lovelace is coming/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /joyfully accepts/i }));
+    expect(cont()).toBeDisabled();
+    expect(screen.getByText(/ada lovelace still needs a meal/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: 'Beef' }));
+    expect(cont()).toBeEnabled();
+  });
+
+  it('hides the meal and does not require one when a guest declines', async () => {
+    const user = setup(1);
+    await toDetails(user);
+    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
+    expect(screen.queryByRole('radiogroup', { name: /meal for/i })).toBeNull();
+    expect(cont()).toBeEnabled();
+  });
+
+  it('"Use the same meal for everyone" copies the meal to every attending guest', async () => {
+    const user = setup(2);
+    await toDetails(user, 'Sam Lee');
+    const [beefAda, beefSam] = screen.getAllByRole('radio', { name: 'Beef' });
+    await user.click(beefAda);
+    await user.click(screen.getByRole('checkbox', { name: /same meal for everyone/i }));
+    expect(beefSam).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getAllByRole('radio', { name: 'Chicken' })[1]);
+    expect(screen.getAllByRole('radio', { name: 'Chicken' })[0]).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('<RsvpForm /> step 3, review and send', () => {
+  beforeEach(() => vi.unstubAllGlobals());
+
+  async function toReview(user: ReturnType<typeof userEvent.setup>) {
+    await toDetails(user, 'Sam Lee');
+    const accepts = screen.getAllByRole('radio', { name: /joyfully accepts/i });
+    await user.click(accepts[0]);
+    await user.click(screen.getAllByRole('radio', { name: 'Beef' })[0]);
+    await user.type(screen.getByLabelText(/allergies or dietary needs for ada lovelace/i), 'no nuts');
+    await user.click(screen.getAllByRole('radio', { name: /regretfully declines/i })[1]);
+    await user.click(cont());
+  }
+
+  it('lists every guest with attendance and meal before sending', async () => {
+    const user = setup(2);
+    await toReview(user);
+    expect(heading()).toHaveTextContent('Step 3 of 3');
+    expect(heading()).toHaveTextContent('Check your reply');
+    expect(screen.getByText('Attending · Beef · Notes: no nuts')).toBeInTheDocument();
+    expect(screen.getByText('Not attending')).toBeInTheDocument();
+  });
+
+  it('Edit returns to step 1 with that guest name focused, and answers are kept', async () => {
+    const user = setup(2);
+    await toReview(user);
+    await user.click(screen.getByRole('button', { name: /edit sam lee/i }));
+    expect(heading()).toHaveTextContent('Step 1 of 3');
+    const sam = screen.getByLabelText(/guest 2 full name/i);
+    expect(sam).toHaveFocus();
+    await user.clear(sam);
+    await user.type(sam, 'Sam Leigh');
+    await user.click(cont());
+    await user.click(cont());
+    expect(screen.getByText('Sam Leigh')).toBeInTheDocument();
+    expect(screen.getByText('Attending · Beef · Notes: no nuts')).toBeInTheDocument();
+  });
+
+  it('Back moves to the previous step', async () => {
+    const user = setup(2);
+    await toReview(user);
+    await user.click(screen.getByRole('button', { name: /back/i }));
+    expect(heading()).toHaveTextContent('Step 2 of 3');
+  });
+
+  it('sends one payload for the whole party', async () => {
     const posts: Array<{ url: string; body: unknown }> = [];
     fetchMock(async (url, init) => {
       posts.push({ url, body: JSON.parse(init.body as string) });
-      return new Response(JSON.stringify({ success: true, table_number: 7, table_name: 'Oak' }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return ok();
     });
-
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /joyfully accepts/i }));
-    await user.click(screen.getByRole('radio', { name: /fish/i }));
-    await user.type(screen.getByLabelText(/allergies or dietary needs/i), 'nuts');
+    const user = setup(2);
+    await toReview(user);
     await user.click(screen.getByRole('button', { name: /send response/i }));
-
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/see you there/i));
-
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/response saved/i));
     expect(posts[0].url).toBe('/api/rsvp');
     expect(posts[0].body).toEqual({
       guests: [
-        {
-          person_name: 'Ada Lovelace',
-          attending: true,
-          meal_preference: 'fish',
-          dietary_notes: 'nuts',
-        },
+        { person_name: 'Ada Lovelace', attending: true, meal_preference: 'beef', dietary_notes: 'no nuts' },
+        { person_name: 'Sam Lee', attending: false },
       ],
     });
-
-    const calendar = screen.getByRole('link', { name: /add to calendar/i });
-    expect(calendar).toHaveAttribute('href', '/api/invite/ada-and-ben/calendar');
   });
 
-  it('surfaces the server error message with role=alert', async () => {
-    fetchMock(
-      async () =>
-        new Response(JSON.stringify({ error: 'Invite not found.' }), {
-          status: 404,
-          headers: { 'Content-Type': 'application/json' },
-        })
-    );
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
+  it('shows the server error with role=alert', async () => {
+    fetchMock(async () => new Response(JSON.stringify({ error: 'Invite not found.' }), { status: 404 }));
+    const user = setup(2);
+    await toReview(user);
     await user.click(screen.getByRole('button', { name: /send response/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/invite not found/i);
   });
 
-  it('skips the calendar link when everyone declines', async () => {
-    fetchMock(
-      async () => new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    );
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
-    await user.click(screen.getByRole('button', { name: /send response/i }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/miss you/i));
-    expect(screen.queryByRole('link', { name: /add to calendar/i })).toBeNull();
-  });
-
-  it('add-guest button appends a blank slot and the meal pill deselects on second click', async () => {
-    // Bump past max_guests to expose the add button: start with max=3, remove one, re-add one.
-    const user = userEvent.setup();
-    render(<RsvpForm invite={makeInvite({ max_guests: 3 })} existingRsvps={[]} slug="w" mealOptions={['Fish']} />);
-    const removes = screen.getAllByRole('button', { name: /remove/i });
-    await user.click(removes[0]);
-    await user.click(screen.getByRole('button', { name: /add another guest/i }));
-    expect(screen.getAllByRole('textbox')).toHaveLength(3);
-  });
-
-  it('"Edit names" returns to the names step, and meal pill toggles off on second click', async () => {
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /joyfully accepts/i }));
-    const fish = screen.getByRole('radio', { name: /fish/i });
-    await user.click(fish);
-    expect(fish).toHaveAttribute('aria-checked', 'true');
-    await user.click(fish);
-    expect(fish).toHaveAttribute('aria-checked', 'false');
-
-    await user.click(screen.getByRole('button', { name: /edit names/i }));
-    expect(screen.getByRole('button', { name: /continue/i })).toBeInTheDocument();
-  });
-
-  it('"Change my response" resets to the names step from the success screen', async () => {
-    fetchMock(
-      async () =>
-        new Response(JSON.stringify({ success: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        })
-    );
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
-    await user.click(screen.getByRole('button', { name: /send response/i }));
-    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /change my response/i }));
-    expect(screen.getByRole('button', { name: /continue/i })).toBeInTheDocument();
-  });
-
-  it('falls back to a generic error message when the server returns no body', async () => {
+  it('falls back to a generic error when the server returns no body', async () => {
     fetchMock(async () => new Response('not json', { status: 500 }));
-    const user = await advanceToRsvpStep(1);
-    await user.click(screen.getByRole('radio', { name: /regretfully declines/i }));
+    const user = setup(2);
+    await toReview(user);
     await user.click(screen.getByRole('button', { name: /send response/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/submission failed|something went wrong/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/submission failed/i);
   });
 
-  it('opens on the rsvp step when there are already RSVPs', () => {
-    const rsvps: Rsvp[] = [
+  it('opens on the review step for a guest who already replied', () => {
+    const rsvps = [
       {
         id: 'r1', invite_id: 'inv-1', wedding_id: 'wed-1',
         person_name: 'Ada Lovelace', attending: true,
-        meal_preference: 'fish', dietary_notes: null,
+        meal_preference: 'beef', dietary_notes: null,
         created_at: new Date().toISOString(),
       } as Rsvp,
     ];
-    render(<RsvpForm invite={makeInvite({ max_guests: 1 })} existingRsvps={rsvps} slug="w" mealOptions={['Fish']} />);
-    expect(screen.getByRole('button', { name: /send response/i })).toBeInTheDocument();
-    // Edit-names back-button is present
-    expect(screen.getByRole('button', { name: /edit names/i })).toBeInTheDocument();
+    setup(1, ['Beef'], rsvps);
+    expect(heading()).toHaveTextContent('Step 3 of 3');
+    expect(screen.getByText('Attending · Beef')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /send response/i })).toBeEnabled();
+  });
+
+  it('explains why Send is disabled when a saved reply has no meal', () => {
+    const rsvps = [
+      {
+        id: 'r1', invite_id: 'inv-1', wedding_id: 'wed-1',
+        person_name: 'Ada Lovelace', attending: true,
+        meal_preference: null, dietary_notes: null,
+        created_at: new Date().toISOString(),
+      } as Rsvp,
+    ];
+    setup(1, ['Beef'], rsvps);
+    expect(heading()).toHaveTextContent('Step 3 of 3');
+    const send = screen.getByRole('button', { name: /send response/i });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription('Ada Lovelace still needs a meal.');
   });
 });
