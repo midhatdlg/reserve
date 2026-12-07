@@ -213,4 +213,20 @@ describe('<RsvpForm /> step 3, review and send', () => {
     expect(screen.getByText('Attending · Beef')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /send response/i })).toBeEnabled();
   });
+
+  it('explains why Send is disabled when a saved reply has no meal', () => {
+    const rsvps = [
+      {
+        id: 'r1', invite_id: 'inv-1', wedding_id: 'wed-1',
+        person_name: 'Ada Lovelace', attending: true,
+        meal_preference: null, dietary_notes: null,
+        created_at: new Date().toISOString(),
+      } as Rsvp,
+    ];
+    setup(1, ['Beef'], rsvps);
+    expect(heading()).toHaveTextContent('Step 3 of 3');
+    const send = screen.getByRole('button', { name: /send response/i });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAccessibleDescription('Ada Lovelace still needs a meal.');
+  });
 });

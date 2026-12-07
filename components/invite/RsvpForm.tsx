@@ -197,8 +197,10 @@ export function RsvpForm({ invite, existingRsvps, slug, mealOptions = [], theme:
     );
   }
 
-  const problem = step === 1 ? namesError : step === 2 ? detailsProblem : '';
-  const blocked = Boolean(problem) || (step === 3 && (Boolean(namesError || detailsProblem) || status === 'loading'));
+  // Step 3 can open directly for a returning guest whose saved reply is
+  // incomplete (e.g. attending with no meal), so it explains both problems.
+  const problem = step === 1 ? namesError : step === 2 ? detailsProblem : namesError || detailsProblem;
+  const blocked = Boolean(problem) || (step === 3 && status === 'loading');
 
   function next() {
     if (blocked) return;
